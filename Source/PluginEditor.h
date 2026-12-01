@@ -76,6 +76,7 @@ class ArrangementView : public juce::Component
 {
 public:
     explicit ArrangementView (GroundShakeProcessor& p);
+    ~ArrangementView() override;
     void paint (juce::Graphics&) override;
     void resized() override;
     void mouseDown (const juce::MouseEvent&) override;
@@ -83,6 +84,8 @@ public:
     void mouseUp (const juce::MouseEvent&) override;
     void mouseMove (const juce::MouseEvent&) override;
     void mouseDoubleClick (const juce::MouseEvent&) override;
+    void mouseExit (const juce::MouseEvent&) override;
+    void parentHierarchyChanged() override;
     void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
     void mouseMagnify (const juce::MouseEvent&, float scale) override;
     bool keyPressed (const juce::KeyPress&) override;
@@ -95,6 +98,14 @@ public:
     bool isPairing() const { return step != Step::none; }
     juce::String prompt() const;
     std::function<void()> onPairingChanged;
+    // Phase 5: + PAIR confirms; CANCEL (or a click anywhere outside the lanes) drops it all
+    bool isReadyToPair() const { return step == Step::ref && draftA >= 0 && draftB > draftA && refA >= 0 && refB > refA; }
+    bool confirmPairing();
+    bool hasSomethingToCancel() const { return step != Step::none || cueArmed; }
+    void cancelAll();
+    std::function<bool (juce::Component*)> isPairingControl;   // editor buttons a click may touch without cancelling
+    bool isCueArmed() const { return cueArmed; }
+    void refresh() { refreshButtons(); repaint(); }
 
     // zoom (the view of the shared timeline)
     void zoomBy (double factor, float aroundX);
@@ -102,8 +113,9 @@ public:
 
 private:
     // shared timeline, in bars: T = reference bar (from its grid); your song bar s sits at T = s + offset
-    juce::Rectangle<float> refLane() const  { return { 16.0f, 30.0f, (float) getWidth() - 32.0f, 50.0f }; }
-    juce::Rectangle<float> songLane() const { return { 16.0f, 86.0f, (float) getWidth() - 32.0f, 50.0f }; }
+    juce::Rectangle<float> refLane() const  { return { 16.0f, 30.0f, (float) getWidth() - 32.0f, 48.0f }; }
+    juce::Rectangle<float> songLane() const { return { 16.0f, 82.0f, (float) getWidth() - 32.0f, 48.0f }; }
+    static constexpr float kRowY = 134.0f;                       // the bottom row: nudge, cue, zoom
     double refBarSec() const;
     double refT0() const;                              // where the reference audio starts / ends, in T
     double refT1() const;
@@ -135,8 +147,18 @@ private:
     Step step = Step::none;
     int editIndex = -1;
     juce::TextButton nudgeL { "<" }, nudgeR { ">" }, nudgeZero { "0" }, zoomOut { "-" }, zoomIn { "+" }, zoomFit { "FIT" },
-                     nextButton { "NEXT" }, cancelButton { "CANCEL" },
-                     gridZero { "GRID 0" };
+                     nextButton { "NEXT" }, gridZero { "GRID 0" }, cueButton { "CUE" }, alignCuesButton { "ALIGN CUES" };
+    bool cueArmed = false;
+    int hoverSong = -1, hoverRef = -1;                           // the bar under the mouse
+    // a click anywhere else in the plugin cancels the pairing
+    struct OutsideClicks : juce::MouseListener
+    {
+        explicit OutsideClicks (ArrangementView& o) : owner (o) {}
+        void mouseDown (const juce::MouseEvent& e) override;
+        ArrangementView& owner;
+    };
+    OutsideClicks outsideClicks { *this };
+    juce::Component::SafePointer<juce::Component> listeningTo;
 };
 
 //==============================================================================
@@ -225,7 +247,8 @@ private:
     juce::TextButton slotA { "A" }, slotB { "B" };
     juce::TextButton learnButton { "LEARN" }, learnPairButton { "LEARN PAIR" }, addPairButton { "+ PAIR" },
                      deletePairButton { "DELETE" }, autoPairButton { "AUTO-PAIR" }, matchAllButton { "MATCH ALL" },
-                     followButton { "FOLLOW" }, startDown { "<" }, startUp { ">" }, editPairButton { "EDIT" };
+                     followButton { "FOLLOW" }, startDown { "<" }, startUp { ">" }, editPairButton { "EDIT" },
+                     clearButton { "CLEAR" }, cancelPairButton { "CANCEL" };
     // Phase 4: what the checklist and cards describe
     juce::TextButton viewMix { "MIX" }, viewOut { "OUT" }, viewMaster { "MASTER" };
     // correction panel

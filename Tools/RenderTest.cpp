@@ -424,6 +424,58 @@ static int runPhase3 (gs::ReferenceTrack& mix, const juce::File& refFile, const 
         arr->startPairing (-1);
         shot ("_pairing");
         arr->cancelPairing();
+
+        // ---- Phase 5: drive the arrangement with real mouse events
+        auto src = juce::Desktop::getInstance().getMainMouseSource();
+        auto ev = [&] (juce::Point<float> pos, juce::Point<float> down, bool dragged, int clicks = 1)
+        {
+            return juce::MouseEvent (src, pos, juce::ModifierKeys(), 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, arr, arr,
+                                     juce::Time::getCurrentTime(), down, juce::Time::getCurrentTime(), clicks, dragged);
+        };
+        const float songY = 106.0f, refY = 54.0f;
+        // hover over your track
+        arr->mouseMove (ev ({ 300.0f, songY }, { 300.0f, songY }, false));
+        // drag across your track (step 1), then pick reference bars (step 2): must NOT make the pair yet
+        const int pairsBefore = (int) proc.getPairs().size();
+        proc.selectPair (-1);
+        arr->startPairing (-1);                     // + PAIR (the song lane is full of auto pairs here)
+        arr->mouseDown (ev ({ 560.0f, songY }, { 560.0f, songY }, false));
+        arr->mouseDrag (ev ({ 700.0f, songY }, { 560.0f, songY }, true));
+        arr->mouseUp   (ev ({ 700.0f, songY }, { 560.0f, songY }, true));
+        arr->mouseDown (ev ({ 120.0f, refY }, { 120.0f, refY }, false));
+        arr->mouseDrag (ev ({ 190.0f, refY }, { 120.0f, refY }, true));
+        arr->mouseUp   (ev ({ 190.0f, refY }, { 120.0f, refY }, true));
+        std::printf ("\nPHASE 5: after both boxes: pairing %d, ready %d, pairs %d (was %d, must be the same)\n",
+                     (int) arr->isPairing(), (int) arr->isReadyToPair(), (int) proc.getPairs().size(), pairsBefore);
+        shot ("_ready");
+        // a click outside the lanes (the panel's title row) cancels everything
+        arr->mouseDown (ev ({ 600.0f, 12.0f }, { 600.0f, 12.0f }, false));
+        std::printf ("after a click outside: pairing %d\n", (int) arr->isPairing());
+        // do it again and confirm with + PAIR (the confirm path)
+        arr->startPairing (-1);
+        arr->mouseDown (ev ({ 560.0f, songY }, { 560.0f, songY }, false));
+        arr->mouseDrag (ev ({ 700.0f, songY }, { 560.0f, songY }, true));
+        arr->mouseUp   (ev ({ 700.0f, songY }, { 560.0f, songY }, true));
+        arr->mouseDown (ev ({ 150.0f, refY }, { 150.0f, refY }, false));
+        arr->mouseUp   (ev ({ 150.0f, refY }, { 150.0f, refY }, false));
+        const bool made = arr->confirmPairing();
+        for (int i = 0; i < 100; ++i) { pump (30); }
+        std::printf ("+ PAIR confirm: made %d, pairs %d, message: %s\n", (int) made, (int) proc.getPairs().size(), proc.getLearnMessage().toRawUTF8());
+        // cues: snap and align
+        const double rc = proc.snapRefToHit (16.03), sc = proc.snapToHit (8.04);
+        proc.setRefCue (rc);
+        proc.setSongCue (sc);
+        proc.alignCues();
+        std::printf ("cues: ref %.4f, song %.4f -> offset %.4f; song cue now at T %.4f (must equal ref cue)\n", rc, sc,
+                     proc.getAlignOffsetBars(), sc + proc.getAlignOffsetBars());
+        shot ("_cues");
+        // CLEAR
+        const bool cleared = proc.clearLearned();
+        pump (200);
+        std::printf ("CLEAR: ok %d, learned bars %d, learned track %d, pairs %d, grid %.3f, offset %.3f, song cue set %d, ref cue kept %d\n",
+                     (int) cleared, proc.getLearnedBars(), (int) proc.hasLearnedTrack(), (int) proc.getPairs().size(), proc.getSongGridOffsetBars(),
+                     proc.getAlignOffsetBars(), (int) (proc.getSongCue() > -1.0e8), (int) (proc.getRefCue() > -1.0e8));
+        shot ("_cleared");
         arr->zoomBy (0.12, 300.0f);
         shot ("_zoom");
         arr->zoomToFit();

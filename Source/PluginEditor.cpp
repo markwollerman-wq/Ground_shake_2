@@ -442,6 +442,8 @@ void StepGridView::paint (juce::Graphics& g)
 //  Arrangement: the reference on top, your learned track below, on one shared bar
 //  timeline (Phase 4), pairs in colour. Wheel to zoom, NUDGE to line your track up.
 //==============================================================================
+static const juce::Colour cueColour (0xff3fe8ff);
+
 juce::Colour ArrangementView::pairColour (int index)
 {
     static const juce::uint32 c[] = { 0xff3fd0ff, 0xffffb13f, 0xffb48cff, 0xff35e07a, 0xffff6fb5, 0xff2fe0c8, 0xffc6f04a, 0xffff7a3d };
@@ -451,8 +453,18 @@ juce::Colour ArrangementView::pairColour (int index)
 ArrangementView::ArrangementView (GroundShakeProcessor& p) : proc (p)
 {
     setWantsKeyboardFocus (true);
-    for (auto* b : { &nudgeL, &nudgeR, &nudgeZero, &zoomOut, &zoomIn, &zoomFit, &nextButton, &cancelButton, &gridZero })
+    for (auto* b : { &nudgeL, &nudgeR, &nudgeZero, &zoomOut, &zoomIn, &zoomFit, &nextButton, &gridZero, &cueButton, &alignCuesButton })
         addAndMakeVisible (*b);
+    cueButton.onClick = [this]
+    {
+        cueArmed = ! cueArmed;
+        refreshButtons();
+        repaint();
+        if (onPairingChanged) onPairingChanged();
+    };
+    cueButton.setTooltip ("Press CUE, then click the same moment (say the first kick of the drop) on the reference and on your track. Each cue snaps to the nearest hit.");
+    alignCuesButton.onClick = [this] { proc.alignCues(); repaint(); };
+    alignCuesButton.setTooltip ("Move your track so your cue sits exactly under the reference's cue (only the view moves)");
     gridZero.onClick = [this]
     {
         const double shiftBefore = std::round (songShift() * 32.0) / 32.0;
@@ -497,43 +509,92 @@ ArrangementView::ArrangementView (GroundShakeProcessor& p) : proc (p)
         }
         else if (step == Step::ref)
         {
+            // fill the reference box (the pair's own bars when editing, otherwise the red window);
+            // + PAIR then makes it
+            int rs = proc.getWindowStartBar(), rb = proc.getWindowBars();
             if (editIndex >= 0 && editIndex < (int) proc.getPairs().size())
             {
                 const auto& p = proc.getPairs()[(size_t) editIndex];
-                if (p.slot == proc.getActiveSlot()) { finishPairing (p.refStart, p.refBars); return; }
+                if (p.slot == proc.getActiveSlot()) { rs = p.refStart; rb = p.refBars; }
             }
-            finishPairing (proc.getWindowStartBar(), proc.getWindowBars());      // the red window
-            return;
+            refA = juce::jmax (0, rs);
+            refB = refA + juce::jlimit (1, gs::kBars, rb);
         }
         refreshButtons();
         repaint();
         if (onPairingChanged) onPairingChanged();
     };
-    cancelButton.onClick = [this] { cancelPairing(); };
     refreshButtons();
+}
+
+ArrangementView::~ArrangementView()
+{
+    if (listeningTo != nullptr) listeningTo->removeMouseListener (&outsideClicks);
+}
+
+void ArrangementView::parentHierarchyChanged()
+{
+    // listen to clicks anywhere in the plugin window, so a click outside the lanes can cancel
+    auto* top = getTopLevelComponent();
+    if (top == listeningTo.getComponent()) return;
+    if (listeningTo != nullptr) listeningTo->removeMouseListener (&outsideClicks);
+    listeningTo = top;
+    if (top != nullptr && top != this) top->addMouseListener (&outsideClicks, true);
+}
+
+void ArrangementView::OutsideClicks::mouseDown (const juce::MouseEvent& e)
+{
+    if (! owner.hasSomethingToCancel()) return;
+    auto* c = e.eventComponent;
+    if (c == &owner || owner.isParentOf (c)) return;                      // the arrangement handles its own clicks
+    if (owner.isPairingControl && owner.isPairingControl (c)) return;     // + PAIR, CANCEL, the A / B tabs
+    owner.cancelAll();
+}
+
+void ArrangementView::cancelAll()
+{
+    cueArmed = false;
+    if (step != Step::none) { cancelPairing(); return; }
+    refreshButtons();
+    repaint();
+    if (onPairingChanged) onPairingChanged();
+}
+
+bool ArrangementView::confirmPairing()
+{
+    if (! isReadyToPair()) return false;
+    finishPairing (refA, refB - refA);
+    return true;
+}
+
+void ArrangementView::mouseExit (const juce::MouseEvent&)
+{
+    if (hoverSong >= 0 || hoverRef >= 0) { hoverSong = hoverRef = -1; repaint(); }
 }
 
 void ArrangementView::resized()
 {
-    const int y = 140;
-    nudgeL.setBounds (66, y, 24, 20);
-    nudgeR.setBounds (92, y, 24, 20);
-    nudgeZero.setBounds (118, y, 22, 20);
-    gridZero.setBounds (420, y, 56, 20);
-    nextButton.setBounds (560, y, 96, 20);
-    cancelButton.setBounds (660, y, 76, 20);
-    zoomOut.setBounds (getWidth() - 136, y, 24, 20);
-    zoomIn.setBounds (getWidth() - 110, y, 24, 20);
-    zoomFit.setBounds (getWidth() - 84, y, 44, 20);
+    const int y = (int) kRowY;
+    nudgeL.setBounds (62, y, 40, 26);
+    nudgeR.setBounds (104, y, 40, 26);
+    nudgeZero.setBounds (146, y, 28, 26);
+    cueButton.setBounds (338, y, 48, 26);
+    alignCuesButton.setBounds (388, y, 86, 26);
+    gridZero.setBounds (552, y, 58, 26);
+    nextButton.setBounds (556, y, 100, 26);
+    zoomOut.setBounds (getWidth() - 136, y + 2, 24, 22);
+    zoomIn.setBounds (getWidth() - 110, y + 2, 24, 22);
+    zoomFit.setBounds (getWidth() - 84, y + 2, 44, 22);
 }
 
 void ArrangementView::refreshButtons()
 {
     const bool pairing = step != Step::none;
-    for (auto* b : { &nudgeL, &nudgeR, &nudgeZero }) b->setVisible (! pairing);
+    for (auto* b : { &nudgeL, &nudgeR, &nudgeZero, &cueButton, &alignCuesButton }) b->setVisible (! pairing);
     gridZero.setVisible (! pairing && std::abs (proc.getSongGridOffsetBars()) > 1.0e-6);
     nextButton.setVisible (pairing);
-    cancelButton.setVisible (pairing);
+    cueButton.setToggleState (cueArmed, juce::dontSendNotification);
+    alignCuesButton.setEnabled (proc.getRefCue() > GroundShakeProcessor::kNoCue * 0.5 && proc.getSongCue() > GroundShakeProcessor::kNoCue * 0.5);
     const bool editing = editIndex >= 0;
     if (step == Step::song)
     {
@@ -546,6 +607,7 @@ void ArrangementView::refreshButtons()
         if (editing && editIndex < (int) proc.getPairs().size()) keep = proc.getPairs()[(size_t) editIndex].slot == proc.getActiveSlot();
         nextButton.setButtonText (keep ? "KEEP BARS" : "USE WINDOW");
         nextButton.setEnabled (proc.getReference() != nullptr);
+        nextButton.setTooltip ("Fill the reference box with " + juce::String (keep ? "the pair's own bars" : "the red window") + ", then press + PAIR");
     }
 }
 
@@ -867,14 +929,38 @@ void ArrangementView::paint (juce::Graphics& g)
             g.drawRoundedRectangle (win, 4.0f, 3.0f);
             g.setColour (sel >= 0 && sel < (int) pairs.size() ? pairColour (pairs[(size_t) sel].colour) : red);
             g.drawRoundedRectangle (win, 4.0f, 1.4f);
-            // the reference bars you're picking (pairing, step 2)
+            // hover: the bar a click would pick
+            if (hoverRef >= 0 && (step == Step::ref || cueArmed) && drag == Drag::none)
+            {
+                g.setColour (juce::Colours::white.withAlpha (0.07f));
+                g.fillRect (juce::Rectangle<float>::leftTopRightBottom (xForT (hoverRef), a.getY(), xForT (hoverRef + 1), a.getBottom()));
+            }
+            // the reference bars you're picking (pairing, step 2), bar lines and a count
             if (refA >= 0 && refB > refA)
             {
                 auto d = juce::Rectangle<float>::leftTopRightBottom (xForT (refA), a.getY(), xForT (refB), a.getBottom());
                 g.setColour (juce::Colours::white.withAlpha (0.16f));
                 g.fillRoundedRectangle (d, 4.0f);
-                g.setColour (juce::Colours::white.withAlpha (0.9f));
-                g.drawRoundedRectangle (d, 4.0f, 1.4f);
+                g.setColour (juce::Colours::white.withAlpha (0.35f));
+                for (int b = refA + 1; b < refB; ++b) g.drawVerticalLine ((int) xForT (b), a.getY(), a.getBottom());
+                g.setColour (juce::Colours::white.withAlpha (0.95f));
+                g.drawRoundedRectangle (d, 4.0f, 1.6f);
+                const int nb = refB - refA;
+                g.setFont (juce::FontOptions (11.0f, juce::Font::bold));
+                g.drawText ("ref bars " + juce::String (refA + 1) + "-" + juce::String (refB) + " · " + juce::String (nb) + (nb == 1 ? " bar" : " bars"),
+                            juce::Rectangle<float> (d.getX() + 4.0f, a.getY() + 2.0f, 160.0f, 13.0f), juce::Justification::centredLeft, false);
+            }
+            // the reference's cue
+            if (proc.getRefCue() > GroundShakeProcessor::kNoCue * 0.5)
+            {
+                const float x = xForT (proc.getRefCue());
+                g.setColour (cueColour);
+                g.drawVerticalLine ((int) x, a.getY(), a.getBottom());
+                juce::Path flag;
+                flag.addTriangle (x, a.getY(), x + 9.0f, a.getY() + 5.0f, x, a.getY() + 10.0f);
+                g.fillPath (flag);
+                g.setFont (juce::FontOptions (9.5f, juce::Font::bold));
+                g.drawText ("CUE", juce::Rectangle<float> (x + 10.0f, a.getY(), 30.0f, 11.0f), juce::Justification::centredLeft);
             }
             const double ph = proc.getRefPlayPositionSec();
             if (ph >= 0)
@@ -973,17 +1059,41 @@ void ArrangementView::paint (juce::Graphics& g)
                 g.drawText ("RE-LEARN", block.reduced (4.0f, 2.0f), juce::Justification::bottomLeft);
             }
         }
-        // the stretch you're marking
+        // hover: the bar a click or drag would start on
+        if (hoverSong >= 0 && drag == Drag::none && (step != Step::ref) && ! (draftA >= 0 && hoverSong >= draftA && hoverSong < draftB))
+        {
+            g.setColour (juce::Colours::white.withAlpha (0.07f));
+            g.fillRect (juce::Rectangle<float>::leftTopRightBottom (xForBar (hoverSong), s.getY(), xForBar (hoverSong + 1), s.getBottom()));
+            g.setColour (juce::Colours::white.withAlpha (0.25f));
+            g.drawVerticalLine ((int) xForBar (hoverSong), s.getY(), s.getBottom());
+            g.drawVerticalLine ((int) xForBar (hoverSong + 1), s.getY(), s.getBottom());
+        }
+        // the stretch you're marking: snapped to whole bars, bar lines inside, Ableton bar numbers and a count
         if (draftA >= 0 && draftB > draftA)
         {
             auto d = juce::Rectangle<float>::leftTopRightBottom (xForBar (draftA), s.getY(), xForBar (draftB), s.getBottom());
             g.setColour (juce::Colours::white.withAlpha (0.14f));
             g.fillRoundedRectangle (d, 4.0f);
-            g.setColour (juce::Colours::white.withAlpha (0.9f));
-            g.drawRoundedRectangle (d, 4.0f, 1.4f);
-            g.setFont (juce::FontOptions (10.5f, juce::Font::bold));
-            g.drawText ("bars " + juce::String (startBar + draftA) + "-" + juce::String (startBar + draftB - 1),
-                        d.reduced (4.0f, 2.0f).withHeight (14.0f).withY (s.getBottom() - 16.0f), juce::Justification::centredLeft, false);
+            g.setColour (juce::Colours::white.withAlpha (0.35f));
+            for (int b = draftA + 1; b < draftB; ++b) g.drawVerticalLine ((int) xForBar (b), s.getY(), s.getBottom());
+            g.setColour (juce::Colours::white.withAlpha (0.95f));
+            g.drawRoundedRectangle (d, 4.0f, 1.6f);
+            const int nb = draftB - draftA;
+            g.setFont (juce::FontOptions (11.0f, juce::Font::bold));
+            g.drawText ("bars " + juce::String (startBar + draftA) + "-" + juce::String (startBar + draftB - 1) + " · " + juce::String (nb) + (nb == 1 ? " bar" : " bars"),
+                        juce::Rectangle<float> (d.getX() + 4.0f, s.getY() + 2.0f, 170.0f, 13.0f), juce::Justification::centredLeft, false);
+        }
+        // your cue (where the audio is)
+        if (proc.getSongCue() > GroundShakeProcessor::kNoCue * 0.5)
+        {
+            const float x = xForT (proc.getSongCue() + proc.getAlignOffsetBars());
+            g.setColour (cueColour);
+            g.drawVerticalLine ((int) x, s.getY(), s.getBottom());
+            juce::Path flag;
+            flag.addTriangle (x, s.getY(), x + 9.0f, s.getY() + 5.0f, x, s.getY() + 10.0f);
+            g.fillPath (flag);
+            g.setFont (juce::FontOptions (9.5f, juce::Font::bold));
+            g.drawText ("CUE", juce::Rectangle<float> (x + 10.0f, s.getY(), 30.0f, 11.0f), juce::Justification::centredLeft);
         }
         // the playhead, and the learn pass
         const double nowBar = proc.getSongBarNow();
@@ -1026,13 +1136,13 @@ void ArrangementView::paint (juce::Graphics& g)
         g.drawRoundedRectangle (work.expanded (1.5f), 7.0f, 1.6f);
     }
 
-    // ---- bottom row: nudge + zoom, or the pairing prompt
-    const float by = 140.0f;
+    // ---- bottom row: nudge, cue, grid and zoom, or the pairing prompt
+    const float by = kRowY, bh = 26.0f;
     if (step == Step::none)
     {
-        g.setFont (juce::FontOptions (10.5f, juce::Font::bold));
+        g.setFont (juce::FontOptions (11.0f, juce::Font::bold));
         g.setColour (muted);
-        g.drawText ("NUDGE", juce::Rectangle<float> (16.0f, by, 48.0f, 20.0f), juce::Justification::centredLeft);
+        g.drawText ("NUDGE", juce::Rectangle<float> (16.0f, by, 46.0f, bh), juce::Justification::centredLeft);
         const double off = songShift();                                        // where your bar lines sit
         const int total = (int) std::round (std::abs (off) * 32.0);            // in 32nd notes
         const int whole = total / 32, beats = (total % 32) / 8, rest = total % 8;
@@ -1043,29 +1153,30 @@ void ArrangementView::paint (juce::Graphics& g)
         juce::String o = total == 0 ? juce::String ("lined up at the start")
                          : "your track " + juce::String (off > 0 ? "+" : "-") + parts.joinIntoString (" ");
         g.setColour (std::abs (off) < 0.01 ? muted : text);
-        g.setFont (juce::FontOptions (11.0f));
-        g.drawText (o, juce::Rectangle<float> (146.0f, by, 190.0f, 20.0f), juce::Justification::centredLeft);
+        g.setFont (juce::FontOptions (12.5f, juce::Font::bold));
+        g.drawFittedText (o, juce::Rectangle<float> (180.0f, by, 154.0f, bh).toNearestInt(), juce::Justification::centredLeft, 1, 0.8f);
         const double gms = proc.songGridSec() * 1000.0;
         const bool gridSet = std::abs (proc.getSongGridOffsetBars()) > 1.0e-6;
         g.setColour (gridSet ? yellow : muted);
         g.setFont (juce::FontOptions (11.0f, gridSet));
         g.drawText (gridSet ? "grid " + juce::String (gms >= 0 ? "+" : "") + juce::String (juce::roundToInt (gms)) + " ms" : juce::String ("grid: Ableton"),
-                    juce::Rectangle<float> (338.0f, by, 80.0f, 20.0f), juce::Justification::centredLeft);
-        g.setColour (muted.withAlpha (0.8f));
-        g.setFont (juce::FontOptions (10.5f));
-        g.drawFittedText ("Double-click a downbeat on your track to set its grid.  Wheel: zoom.",
-                          juce::Rectangle<float> (484.0f, by, (float) getWidth() - 484.0f - 186.0f, 20.0f).toNearestInt(),
-                          juce::Justification::centredLeft, 1, 0.75f);
+                    juce::Rectangle<float> (480.0f, by, 70.0f, bh), juce::Justification::centredLeft);
+        g.setColour (cueArmed ? cueColour : muted.withAlpha (0.8f));
+        g.setFont (juce::FontOptions (10.5f, cueArmed));
+        g.drawFittedText (cueArmed ? juce::String ("CUE: click the same kick on the reference and on your track")
+                                   : juce::String ("Double-click a downbeat on your track to set its grid"),
+                          juce::Rectangle<float> (616.0f, by, (float) getWidth() - 616.0f - 186.0f, bh).toNearestInt(),
+                          juce::Justification::centredLeft, 2, 0.7f);
     }
     else
     {
         g.setColour (yellow);
-        g.setFont (juce::FontOptions (11.5f, juce::Font::bold));
-        g.drawFittedText (prompt(), juce::Rectangle<float> (16.0f, by, 538.0f, 20.0f).toNearestInt(), juce::Justification::centredLeft, 1, 0.8f);
+        g.setFont (juce::FontOptions (12.0f, juce::Font::bold));
+        g.drawFittedText (prompt(), juce::Rectangle<float> (16.0f, by, 532.0f, bh).toNearestInt(), juce::Justification::centredLeft, 1, 0.8f);
     }
     g.setFont (juce::FontOptions (10.5f, juce::Font::bold));
     g.setColour (muted);
-    g.drawText ("ZOOM", juce::Rectangle<float> ((float) getWidth() - 180.0f, by, 42.0f, 20.0f), juce::Justification::centredRight);
+    g.drawText ("ZOOM", juce::Rectangle<float> ((float) getWidth() - 180.0f, by, 42.0f, bh), juce::Justification::centredRight);
 }
 
 //------------------------------------------------------------------------------
@@ -1077,13 +1188,15 @@ juce::String ArrangementView::prompt() const
     if (step == Step::song)
         return which + "STEP 1 of 2: drag across the part of YOUR track you want to fix" + (edit ? juce::String (" (or KEEP BARS)") : juce::String());
     if (step == Step::ref)
-        return which + "STEP 2 of 2: drag across the REFERENCE bars it should sound like (or click a bar)";
+        return isReadyToPair() ? which + "READY: press + PAIR to make it (or redo either box)"
+                               : which + "STEP 2 of 2: drag across the REFERENCE bars it should sound like (or click a bar)";
     return {};
 }
 
 void ArrangementView::startPairing (int index)
 {
     editIndex = index >= 0 && index < (int) proc.getPairs().size() ? index : -1;
+    cueArmed = false;
     step = Step::song;
     draftA = draftB = -1;
     refA = refB = -1;
@@ -1137,7 +1250,12 @@ void ArrangementView::mouseMove (const juce::MouseEvent& e)
     int edge = 0;
     const bool inSong = songLane().contains (e.position) && step == Step::none;
     const int i = inSong ? pairAt (e.position.x, edge) : -1;
-    setMouseCursor (i >= 0 && edge != 0 ? juce::MouseCursor::LeftRightResizeCursor : juce::MouseCursor::NormalCursor);
+    setMouseCursor (i >= 0 && edge != 0 ? juce::MouseCursor::LeftRightResizeCursor
+                    : cueArmed ? juce::MouseCursor::CrosshairCursor : juce::MouseCursor::NormalCursor);
+    // hover: the bar a click or drag would start on
+    const int hs = songLane().contains (e.position) && proc.getLearnedBars() > 0 ? (int) std::floor (barForX (e.position.x)) : -1;
+    const int hr = refLane().contains (e.position) && proc.getReference() != nullptr ? refBarForX (e.position.x) : -1;
+    if (hs != hoverSong || hr != hoverRef) { hoverSong = hs; hoverRef = hr; repaint(); }
 }
 
 void ArrangementView::mouseDoubleClick (const juce::MouseEvent& e)
@@ -1161,6 +1279,23 @@ void ArrangementView::mouseDown (const juce::MouseEvent& e)
     drag = Drag::none;
     const bool inRef = refLane().expanded (0.0f, 4.0f).contains (e.position);
     const bool inSong = songLane().contains (e.position);
+    if (! inRef && ! inSong)
+    {
+        if (hasSomethingToCancel()) cancelAll();        // a click outside the lanes drops the pairing
+        return;
+    }
+    if (cueArmed)
+    {
+        // CUE: mark the same moment on each track (snapped to the nearest hit)
+        if (inRef && proc.getReference() != nullptr) proc.setRefCue (proc.snapRefToHit (tForX (e.position.x)));
+        if (inSong && proc.hasLearnedTrack())        proc.setSongCue (proc.snapToHit (tForX (e.position.x) - proc.getAlignOffsetBars()));
+        if (proc.getRefCue() > GroundShakeProcessor::kNoCue * 0.5 && proc.getSongCue() > GroundShakeProcessor::kNoCue * 0.5)
+            cueArmed = false;                             // both set: done
+        refreshButtons();
+        repaint();
+        if (onPairingChanged) onPairingChanged();
+        return;
+    }
     if (inRef)
     {
         if (proc.getReference() == nullptr) return;
@@ -1275,10 +1410,12 @@ void ArrangementView::mouseUp (const juce::MouseEvent& e)
     }
     else if (d == Drag::refPick)
     {
-        if (refA >= 0 && refB > refA) finishPairing (refA, refB - refA);
-        else finishPairing (refAnchor, proc.getWindowBars());          // a click: start there, current length
-        dragPair = -1;
-        return;
+        if (! (refA >= 0 && refB > refA))
+        {
+            refA = juce::jmax (0, refAnchor);                            // a click: start there, current length
+            refB = refA + juce::jlimit (1, gs::kBars, proc.getWindowBars());
+        }
+        if (onPairingChanged) onPairingChanged();                       // + PAIR lights up
     }
     dragPair = -1;
     refreshButtons();
@@ -1874,7 +2011,7 @@ GroundShakeContent::GroundShakeContent (GroundShakeProcessor& p)
              &loopButton, &bpmLabel, &bpmTitle, &detectedLabel, &offsetLabel,
              &rangeKnob, &toleranceKnob, &autoButton, &snapshotButton, &resetButton, &reanalyzeButton, &dj6, &dj9, &dj12,
              &matchButton, &previewButton, &applyButton, &revertButton, &weightButton, &editPairButton,
-             &viewMix, &viewOut, &viewMaster })
+             &viewMix, &viewOut, &viewMaster, &clearButton, &cancelPairButton })
         addAndMakeVisible (c);
 
     fixViewport.setViewedComponent (&fixList, false);
@@ -2006,8 +2143,36 @@ GroundShakeContent::GroundShakeContent (GroundShakeProcessor& p)
     learnButton.setTooltip ("Press, then play your song in Ableton from the song start bar to the end. Press again to finish.");
     learnPairButton.onClick = [this] { proc.startLearnPair (proc.getSelectedPair()); };
     learnPairButton.setTooltip ("Re-learn just the selected pair after a mix change: press, then play that section.");
-    addPairButton.onClick = [this] { arrangement.startPairing (-1); };
-    addPairButton.setTooltip ("New pair, step by step: mark a stretch of your track, then the reference bars it should sound like.");
+    addPairButton.onClick = [this]
+    {
+        if (arrangement.isPairing()) arrangement.confirmPairing();      // both boxes marked: make the pair
+        else arrangement.startPairing (-1);
+        refreshMatchControls();
+    };
+    addPairButton.setTooltip ("New pair: mark a stretch of your track, then the reference bars it should sound like, then press + PAIR again (it lights up when ready).");
+    cancelPairButton.onClick = [this] { arrangement.cancelAll(); refreshMatchControls(); };
+    cancelPairButton.setTooltip ("Drop the pair you're marking (or the CUE). Clicking anywhere outside the waveforms does the same.");
+    clearButton.onClick = [this]
+    {
+        juce::Component::SafePointer<GroundShakeContent> safe (this);
+        auto opts = juce::MessageBoxOptions()
+                        .withIconType (juce::MessageBoxIconType::WarningIcon)
+                        .withTitle ("Clear the learned track?")
+                        .withMessage ("This wipes your learned track and everything built on it: all pairs and their corrections, "
+                                      "the OUT results, the master check, your grid, nudge and cue.\n\nYour references stay. This can't be undone.")
+                        .withButton ("CLEAR ALL")
+                        .withButton ("Keep it")
+                        .withAssociatedComponent (this);
+        juce::AlertWindow::showAsync (opts, [safe] (int result)
+        {
+            if (safe == nullptr || result != 1) return;
+            safe->arrangement.cancelAll();
+            safe->proc.clearLearned();
+            safe->refreshMatchControls();
+            safe->repaint();
+        });
+    };
+    clearButton.setTooltip ("Clear the learned track and all pairs to start over (asks first)");
     editPairButton.onClick = [this] { arrangement.startPairing (proc.getSelectedPair()); };
     editPairButton.setTooltip ("Change the selected pair: its bars on your track, then its reference bars (A or B).");
     deletePairButton.onClick = [this] { proc.deletePair (proc.getSelectedPair()); };
@@ -2022,6 +2187,12 @@ GroundShakeContent::GroundShakeContent (GroundShakeProcessor& p)
     startUp.onClick = [this] { proc.setSongStartBar (proc.getSongStartBar() + 1); };
     startDown.setTooltip ("The Ableton bar your song starts on (below 1 = AUTO: the first bar with sound). Remembered for every project.");
     arrangement.onPairingChanged = [this] { refreshMatchControls(); repaint (headerR.toNearestInt()); };
+    arrangement.isPairingControl = [this] (juce::Component* c)
+    {
+        for (juce::Component* b : { (juce::Component*) &addPairButton, (juce::Component*) &cancelPairButton, (juce::Component*) &slotA, (juce::Component*) &slotB })
+            if (c == b || b->isParentOf (c)) return true;
+        return false;
+    };
 
     // ---- Phase 4: MIX / OUT / MASTER view
     for (auto* b : { &viewMix, &viewOut, &viewMaster })
@@ -2160,8 +2331,14 @@ void GroundShakeContent::refreshMatchControls()
     learnButton.setButtonText (learningNow ? "STOP" : "LEARN");
     learnButton.setToggleState (learningNow, juce::dontSendNotification);
     learnPairButton.setEnabled (! learningNow && sel >= 0);
+    arrangement.refresh();
     const bool pairing = arrangement.isPairing();
-    addPairButton.setEnabled (! learningNow && ! pairing && proc.hasReference() && proc.getLearnedBars() > 0);
+    const bool ready = arrangement.isReadyToPair();
+    addPairButton.setEnabled (! learningNow && (pairing ? ready : (proc.hasReference() && proc.getLearnedBars() > 0)));
+    addPairButton.setToggleState (ready, juce::dontSendNotification);                 // lit: press to make the pair
+    cancelPairButton.setEnabled (arrangement.hasSomethingToCancel());
+    cancelPairButton.setToggleState (arrangement.hasSomethingToCancel(), juce::dontSendNotification);
+    clearButton.setEnabled (! learningNow && (proc.getLearnedBars() > 0 || ! proc.getPairs().empty() || proc.hasLearnedTrack()));
     editPairButton.setEnabled (! learningNow && ! pairing && sel >= 0 && proc.hasReference());
     deletePairButton.setEnabled (! learningNow && ! pairing && sel >= 0);
     const auto vm = proc.getViewMode();
@@ -2243,7 +2420,7 @@ void GroundShakeContent::paint (juce::Graphics& g)
     g.drawText ("GROUND SHAKE", h.withTrimmedLeft (72.0f).withWidth (300.0f), juce::Justification::centredLeft);
     g.setColour (muted.withAlpha (0.7f));
     g.setFont (font (11.0f));
-    g.drawText ("phase 4", h.withTrimmedLeft (306.0f).withWidth (70.0f), juce::Justification::centredLeft);
+    g.drawText ("phase 5", h.withTrimmedLeft (306.0f).withWidth (70.0f), juce::Justification::centredLeft);
     {
         auto st = juce::Rectangle<float> (392.0f, headerR.getY() + 6.0f, 646.0f, headerR.getHeight() - 12.0f);
         g.setColour (juce::Colour (0xff0b0b0e));
@@ -2314,18 +2491,18 @@ void GroundShakeContent::paint (juce::Graphics& g)
         const float y = refR.getBottom() - 38.0f;
         g.setFont (font (10.5f, true));
         g.setColour (muted);
-        g.drawText ("SONG START BAR", juce::Rectangle<float> (652.0f, y, 120.0f, 30.0f), juce::Justification::centredRight);
+        g.drawText ("START", juce::Rectangle<float> (740.0f, y, 44.0f, 30.0f), juce::Justification::centredRight);
         g.setFont (font (14.0f, true));
         g.setColour (text);
         const int sb = proc.getSongStartBar();
-        g.drawText (sb > 0 ? juce::String (sb) : juce::String ("AUTO"), juce::Rectangle<float> (802.0f, y, 42.0f, 30.0f),
+        g.drawText (sb > 0 ? juce::String (sb) : juce::String ("AUTO"), juce::Rectangle<float> (812.0f, y, 44.0f, 30.0f),
                     juce::Justification::centred);
         if (proc.hasLearnedTrack() || proc.getLearnedBars() > 0)
         {
             g.setFont (font (10.0f));
             g.setColour (muted);
-            g.drawText ("learned from bar " + juce::String (proc.getEffectiveStartBar()),
-                        juce::Rectangle<float> (878.0f, y, 74.0f, 30.0f), juce::Justification::centredLeft, true);
+            g.drawFittedText ("from bar " + juce::String (proc.getEffectiveStartBar()),
+                              juce::Rectangle<float> (886.0f, y, 66.0f, 30.0f).toNearestInt(), juce::Justification::centredLeft, 1, 0.8f);
         }
     }
 
@@ -2438,20 +2615,22 @@ void GroundShakeContent::resized()
 
     // learn + pairs row
     const int y2 = (int) refR.getBottom() - 38;
-    learnButton.setBounds (32, y2, 72, 30);
-    learnPairButton.setBounds (108, y2, 90, 30);
-    addPairButton.setBounds (202, y2, 62, 30);
-    editPairButton.setBounds (268, y2, 52, 30);
-    deletePairButton.setBounds (324, y2, 62, 30);
-    autoPairButton.setBounds (390, y2, 86, 30);
-    matchAllButton.setBounds (480, y2, 88, 30);
-    followButton.setBounds (572, y2, 70, 30);
+    learnButton.setBounds (32, y2, 64, 30);
+    clearButton.setBounds (100, y2, 56, 30);
+    learnPairButton.setBounds (160, y2, 84, 30);
+    addPairButton.setBounds (248, y2, 62, 30);
+    editPairButton.setBounds (314, y2, 48, 30);
+    deletePairButton.setBounds (366, y2, 58, 30);
+    autoPairButton.setBounds (428, y2, 80, 30);
+    matchAllButton.setBounds (512, y2, 82, 30);
+    followButton.setBounds (598, y2, 64, 30);
+    cancelPairButton.setBounds (666, y2, 70, 30);
     // view: MIX / OUT / MASTER (in the fixes title row)
     viewMix.setBounds (1206, (int) fixesR.getY() + 5, 48, 22);
     viewOut.setBounds (1256, (int) fixesR.getY() + 5, 48, 22);
     viewMaster.setBounds (1306, (int) fixesR.getY() + 5, 70, 22);
-    startDown.setBounds (774, y2 + 2, 26, 26);
-    startUp.setBounds (846, y2 + 2, 26, 26);
+    startDown.setBounds (786, y2 + 2, 26, 26);
+    startUp.setBounds (856, y2 + 2, 26, 26);
 
     // knobs + buttons row
     const int cy = (int) controlsR.getY();

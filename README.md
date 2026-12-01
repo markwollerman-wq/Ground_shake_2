@@ -1,4 +1,4 @@
-# WOLLER Ground Shake (Phase 4)
+# WOLLER Ground Shake (Phase 5)
 
 A meter for the end of your master chain. It answers one question: **if you were standing on a club floor, how much would your feet feel this sub, and does it match your reference track, every 16th of the way?** Phase 2 adds a coach that tells you what to change, in what order, and how.
 
@@ -45,6 +45,18 @@ The learned recording itself isn't saved with the project (it would be large): p
 
 Readings that come from the finished master are estimates: the kick note in particular, and the rekordbox Auto Gain prediction. The cards say so.
 
+## Phase 5: clear, cleaner pairing, cues
+
+| Part | What it does |
+|---|---|
+| **CLEAR** | Next to LEARN. Asks first, then wipes the learned track and everything built on it: pairs, corrections, OUT results, the master check, your grid, nudge and cue. The references (and their cues) stay. |
+| **Pairing, confirmed** | Mark your track (drag), then the reference bars (drag, click a bar, or USE WINDOW), then press **+ PAIR** to make it. + PAIR lights up when both boxes are marked; until then either box can be redone. |
+| **CANCEL** | In the main row next to FOLLOW, lit whenever there's something to cancel (a pairing or an armed CUE). A click anywhere outside the two waveforms cancels too. |
+| **Hover** | The bar under the mouse glows faintly, so you can see what a click or drag would grab. |
+| **Bar-exact boxes** | Selections snap to whole bars, show their bar lines, and carry a live label: "bars 25-32 · 8 bars" (Ableton bars) and "ref bars 17-24 · 8 bars". |
+| **Bigger NUDGE** | Larger buttons and readout. Click: a 32nd note, Shift: a bar. |
+| **CUE / ALIGN CUES** | Press CUE, click the same moment (say the first kick of the drop) on the reference and on your track; each cue snaps to the nearest hit. ALIGN CUES moves your track so the two cues sit exactly together (view only). Saved with the project. |
+
 ## Phase 4: line up, guided pairs, OUT lights, master check
 
 | Part | What it does |
@@ -53,7 +65,7 @@ Readings that come from the finished master are estimates: the kick note in part
 | **NUDGE < >** | Moves your track a 32nd note left or right (**Shift**: one bar); **0** lines the starts up again. Only the view moves: pairs, corrections and the export stay on your real Ableton bars. Saved with the project. |
 | **Your track's grid** | Like setting the downbeat in rekordbox: zoom in and **double-click** the start of a downbeat on your track. The nearest bar line jumps onto it (snapped to the hit) and your whole grid moves with it, up to half a bar either way. Unlike NUDGE this isn't just the view: the pair readings, OUT, the master check, the live readings and the timing of the ducking, attack, tail and mud cut all follow your beats. **GRID 0** puts it back on Ableton's bar lines. Saved with the project. |
 | **Zoom** | Mouse wheel or pinch over the waveforms (Shift+wheel or a sideways swipe scrolls), or **- + FIT**. Zoomed in you see beats and 16ths and the real waveform. |
-| **Guided pairing** | **+ PAIR**: step 1, drag across the part of your track to fix; step 2, drag across the reference bars it should sound like (1, 2, 4 or 8 bars), or click a bar to start there with the current length, or **USE WINDOW**. **CANCEL** or Esc stops. Dragging on an empty part of your track starts at step 2 straight away. |
+| **Guided pairing** | **+ PAIR**: step 1, drag across the part of your track to fix; step 2, mark the reference bars (1, 2, 4 or 8 bars). From Phase 5 you press **+ PAIR** again to make it. Dragging on an empty part of your track starts at step 2 straight away. |
 | **EDIT** | Re-points the selected pair with the same two steps (**KEEP BARS** skips a step). Moving the reference window or clicking A / B never changes a pair any more. |
 | **MIX / OUT lights** | Every pair shows **MIX** (your mix) and, when its correction is on, **OUT** (with Ground Shake). OUT is worked out in the background by running the learned audio through the correction: no playback needed. MATCH's correction is also fine-tuned this way (level and ducking) until it lands on the reference. The lights are about the low end; limiter squash and DJ playback live in the MASTER view. |
 | **MIX / OUT / MASTER** | Chooses what the checklist and cards describe. While a pair plays, MIX reads your mix before the correction and OUT reads what comes out. Kick attack and click readings in OUT are estimates until you play the section (the learned audio is stored at about 16 kHz). |

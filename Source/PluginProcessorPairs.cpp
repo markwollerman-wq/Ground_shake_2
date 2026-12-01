@@ -1026,6 +1026,105 @@ void GroundShakeProcessor::setSongGridOffsetBars (double bars)
     if (onReferenceChanged) onReferenceChanged();
 }
 
+bool GroundShakeProcessor::clearLearned()
+{
+    if (buildRunning)
+    {
+        learnMessage = "Still building the learned track: try CLEAR again in a moment.";
+        if (onReferenceChanged) onReferenceChanged();
+        return false;
+    }
+    learning.store (false);
+    learnState = LearnState::off;
+    learnPairIndex = -1;
+    recorder.clear();
+    learnedTrack = nullptr;
+    learnBpm = 0;
+    learnedBars = 0;
+    trimBars = 0;
+    ovMin.clear();
+    ovMax.clear();
+    pairs.clear();
+    pairsToAnalyze.clear();
+    pairsToSimulate.clear();
+    simSummaryPending = false;
+    selectedPair = -1;
+    lastLivePair = -1;
+    masterValid = false;
+    masterPending = false;
+    masterCoach = gs::Coach();
+    songGridOffsetBars = 0.0;
+    songGridSteps.store (0.0);
+    alignOffsetBars = 0.0;
+    songCue = kNoCue;
+    meterBeforeCorrection.store (false);
+    pushCorrectionTable();                      // nothing is corrected any more
+    coach.reset();
+    resetRequested.store (true);
+    updateCoach();
+    learnMessage = "Cleared. Press LEARN and play your song from bar " + juce::String (songStartBar > 0 ? songStartBar : 1) + " to start again.";
+    if (onReferenceChanged) onReferenceChanged();
+    return true;
+}
+
+void GroundShakeProcessor::setRefCue (double refBar)
+{
+    refCue[(size_t) activeSlot] = refBar;
+    if (onReferenceChanged) onReferenceChanged();
+}
+
+void GroundShakeProcessor::setSongCue (double songBar)
+{
+    songCue = songBar;
+    if (onReferenceChanged) onReferenceChanged();
+}
+
+bool GroundShakeProcessor::alignCues()
+{
+    const double rc = refCue[(size_t) activeSlot];
+    if (rc < kNoCue * 0.5 || songCue < kNoCue * 0.5) return false;
+    // your audio sits at T = song bar + align offset (the grid only moves your bar lines), so this puts
+    // your cue exactly under the reference's
+    setAlignOffsetBars (rc - songCue);
+    learnMessage = "Cues lined up: your track moved so your cue sits under the reference's.";
+    if (onReferenceChanged) onReferenceChanged();
+    return true;
+}
+
+double GroundShakeProcessor::snapRefToHit (double refBar) const
+{
+    auto rt = reference;
+    if (rt == nullptr || bpm <= 0) return refBar;
+    const double rsr = rt->sampleRate, barSec = 240.0 / bpm;
+    const double sec = getGridStartSec() + refBar * barSec;
+    const int centre = (int) std::round (sec * rsr);
+    const int frame = juce::jmax (1, (int) (0.002 * rsr));
+    const int reach = (int) (0.040 * rsr);
+    const auto& a = rt->audio;
+    const int n = a.getNumSamples();
+    auto energy = [&] (int st)
+    {
+        double e = 0;
+        for (int k = 0; k < frame; ++k)
+        {
+            const int i = st + k;
+            if (i < 0 || i >= n) continue;
+            const float m = 0.5f * (a.getSample (0, i) + a.getSample (juce::jmin (1, a.getNumChannels() - 1), i));
+            e += m * m;
+        }
+        return e / frame + 1.0e-10;
+    };
+    int best = centre;
+    double bestRise = 0.0;
+    for (int st = centre - reach; st <= centre + reach; st += frame / 2)
+    {
+        const double rise = energy (st) / (energy (st - 2 * frame) + energy (st - frame) + 1.0e-10);
+        if (rise > bestRise) { bestRise = rise; best = st; }
+    }
+    if (bestRise <= 3.0) return refBar;
+    return (best / rsr - getGridStartSec()) / barSec;
+}
+
 double GroundShakeProcessor::snapToHit (double songBar) const
 {
     auto lt = learnedTrack;
@@ -1187,6 +1286,9 @@ void GroundShakeProcessor::savePhase3 (juce::XmlElement& xml) const
     xml.setAttribute ("followPlayhead", followPlayhead);
     xml.setAttribute ("alignOffsetBars", alignOffsetBars);
     xml.setAttribute ("songGridOffsetBars", songGridOffsetBars);
+    xml.setAttribute ("refCueA", refCue[0]);
+    xml.setAttribute ("refCueB", refCue[1]);
+    xml.setAttribute ("songCue", songCue);
     xml.setAttribute ("viewMode", (int) viewMode);
     if (! ovMin.empty())
     {
@@ -1255,6 +1357,9 @@ void GroundShakeProcessor::loadPhase3 (const juce::XmlElement& xml)
     alignOffsetBars = xml.getDoubleAttribute ("alignOffsetBars", 0.0);
     songGridOffsetBars = juce::jlimit (-0.5, 0.5, xml.getDoubleAttribute ("songGridOffsetBars", 0.0));
     songGridSteps.store (songGridOffsetBars * gs::kStepsPerBar);
+    refCue[0] = xml.getDoubleAttribute ("refCueA", kNoCue);
+    refCue[1] = xml.getDoubleAttribute ("refCueB", kNoCue);
+    songCue = xml.getDoubleAttribute ("songCue", kNoCue);
     viewMode = (ViewMode) juce::jlimit (0, 2, xml.getIntAttribute ("viewMode", (int) ViewMode::out));
     const int wantSlot = juce::jlimit (0, 1, xml.getIntAttribute ("activeSlot", 0));
     activeSlot = wantSlot;

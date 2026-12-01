@@ -240,6 +240,21 @@ public:
     double songGridSec() const { return learnBpm > 0 ? songGridOffsetBars * 240.0 / learnBpm : 0.0; }
     // the nearest hit (a kick or other attack) to a time in your learned track, in song bars
     double snapToHit (double songBar) const;
+
+    //==========================================================================
+    // Phase 5
+    // wipe the learned track and everything built on it (pairs, corrections, OUT, master check,
+    // your grid, nudge and cue). The references stay. Returns false if a build is still running.
+    bool clearLearned();
+    // cue markers for lining the two tracks up: the reference's in its own bars (per slot), yours in
+    // song bars (where the audio is). < -1e8 = not set
+    static constexpr double kNoCue = -1.0e9;
+    double getRefCue() const { return refCue[(size_t) activeSlot]; }
+    double getSongCue() const { return songCue; }
+    void setRefCue (double refBar);
+    void setSongCue (double songBar);
+    bool alignCues();                                           // move your track so the two cues sit together
+    double snapRefToHit (double refBar) const;                  // the nearest hit in the reference, in its bars
     void addPairExplicit (int songStart, int songEnd, int slot, int refStart, int refBars);
     bool editPair (int index, int songStart, int songEnd, int slot, int refStart, int refBars);
     const gs::ReferenceTrack* getLearnedTrack() const { return learnedTrack.get(); }
@@ -415,6 +430,8 @@ private:
     ViewMode viewMode = ViewMode::out;
     double alignOffsetBars = 0.0;
     double songGridOffsetBars = 0.0;
+    std::array<double, 2> refCue { { kNoCue, kNoCue } };
+    double songCue = kNoCue;
     std::atomic<double> songGridSteps { 0.0 };                   // the same, in 16ths, for the audio thread
     std::vector<int> pairsToSimulate;
     juce::uint32 simDue = 0;
